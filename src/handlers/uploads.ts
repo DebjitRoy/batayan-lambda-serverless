@@ -34,7 +34,9 @@ export async function hero(event: APIGatewayProxyEventV2): Promise<APIGatewayPro
     const body = parseJsonBody(event, uploadImageSchema);
     if (!(await findPost(postId))) throw new HttpError(404, "Post not found.");
     const key = imageKey(postId, body.fileName);
-    const result = await storeImage(key, body.contentType, body.dataBase64);
+    const result = body.phase === "complete" ? { imageUrl: publicObjectUrl(key) }
+      : await storeImage(key, body.contentType, body.dataBase64);
+    if (body.phase === "prepare") return json(200, result);
     const fileName = path.basename(key);
     const post = await updatePost(postId, { photoHero: fileName });
 
@@ -53,7 +55,9 @@ export async function section(event: APIGatewayProxyEventV2): Promise<APIGateway
     if (!existing?.content.some(section => section._id === sectionId)) throw new HttpError(404, "Post or section not found.");
     const key = imageKey(postId, body.fileName, sectionId);
     const fileName = path.basename(key);
-    const result = await storeImage(key, body.contentType, body.dataBase64);
+    const result = body.phase === "complete" ? { imageUrl: publicObjectUrl(key) }
+      : await storeImage(key, body.contentType, body.dataBase64);
+    if (body.phase === "prepare") return json(200, result);
     const post = await updateSectionImage(postId, sectionId, fileName);
 
 

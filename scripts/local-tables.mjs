@@ -8,7 +8,11 @@ export async function createLocalTables(prefix = "batayan-serverless-dev") {
     try { await client.send(new DescribeTableCommand({ TableName })); }
     catch (error) {
       if (error.name !== "ResourceNotFoundException") throw error;
-      await client.send(new CreateTableCommand({ TableName, BillingMode: "PAY_PER_REQUEST", AttributeDefinitions: [partition, sort].filter(Boolean).map(AttributeName => ({ AttributeName, AttributeType: "S" })), KeySchema: [{ AttributeName: partition, KeyType: "HASH" }, ...(sort ? [{ AttributeName: sort, KeyType: "RANGE" }] : [])] }));
+      await client.send(new CreateTableCommand({ TableName, BillingMode: "PAY_PER_REQUEST", AttributeDefinitions: [...(name === "posts" ? ["createdAt", "status"] : []), partition, sort].filter(Boolean).map(AttributeName => ({ AttributeName, AttributeType: "S" })), GlobalSecondaryIndexes: name === "posts" ? [{
+        IndexName: "ByStatusCreated",
+        KeySchema: [{ AttributeName: "status", KeyType: "HASH" }, { AttributeName: "createdAt", KeyType: "RANGE" }],
+        Projection: { ProjectionType: "INCLUDE", NonKeyAttributes: ["title","gist","postType","photoHero","searchBy","series","visited","liked","additionalInfo"] }
+      }] : undefined, KeySchema: [{ AttributeName: partition, KeyType: "HASH" }, ...(sort ? [{ AttributeName: sort, KeyType: "RANGE" }] : [])] }));
     }
   }
   client.destroy();

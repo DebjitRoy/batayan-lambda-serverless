@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { post, comment } from "./fixtures/legacy.js";
 const mocks = vi.hoisted(() => ({ all: vi.fn(), find: vi.fn(), comments: vi.fn() }));
-vi.mock("../src/db/posts.js", async importOriginal => ({ ...await importOriginal<typeof import("../src/db/posts.js")>(), allPosts: mocks.all, findPost: mocks.find }));
+vi.mock("../src/db/posts.js", async importOriginal => ({ ...await importOriginal<typeof import("../src/db/posts.js")>(), postCards: mocks.all, findPost: mocks.find }));
 vi.mock("../src/db/dynamodb.js", async importOriginal => ({ ...await importOriginal<typeof import("../src/db/dynamodb.js")>(), queryItems: mocks.comments, table: () => "comments" }));
 import { list } from "../src/handlers/posts.js";
 import { list as listComments } from "../src/handlers/comments.js";

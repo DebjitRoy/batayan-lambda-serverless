@@ -40,7 +40,11 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
     for (const [name, pk, sk] of [["POSTS", "_id"], ["COMMENTS", "post", "_id"], ["USERS", "email"], ["SERIES", "seriesId", "recordKey"], ["JOBS", "_id"]]) {
       const TableName = `${prefix}-${name!.toLowerCase()}`;
       process.env[`${name}_TABLE`] = TableName;
-      await client.send(new CreateTableCommand({ TableName, BillingMode: "PAY_PER_REQUEST", AttributeDefinitions: [pk, sk].filter((s): s is string => Boolean(s)).map(AttributeName => ({ AttributeName, AttributeType: "S" })), KeySchema: [{ AttributeName: pk!, KeyType: "HASH" }, ...(sk ? [{ AttributeName: sk, KeyType: "RANGE" as const }] : [])] }));
+      await client.send(new CreateTableCommand({ TableName, BillingMode: "PAY_PER_REQUEST", AttributeDefinitions: [...(name === "POSTS" ? ["createdAt", "status"] : []), pk, sk].filter((s): s is string => Boolean(s)).map(AttributeName => ({ AttributeName, AttributeType: "S" })), GlobalSecondaryIndexes: name === "POSTS" ? [{
+        IndexName: "ByStatusCreated",
+        KeySchema: [{ AttributeName: "status", KeyType: "HASH" }, { AttributeName: "createdAt", KeyType: "RANGE" }],
+        Projection: { ProjectionType: "INCLUDE", NonKeyAttributes: ["title","gist","postType","photoHero","searchBy","series","visited","liked","additionalInfo"] }
+      }] : undefined, KeySchema: [{ AttributeName: pk!, KeyType: "HASH" }, ...(sk ? [{ AttributeName: sk, KeyType: "RANGE" as const }] : [])] }));
     }
     token = signToken({ sub: legacyUser._id, email: legacyUser.email, role: "user" });
   }, 30000);
@@ -59,9 +63,10 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
     expect(results.map(status).sort()).toEqual([201, 409]);
   });
   it("preserves legacy post/section IDs, list envelopes, counters and no-upsert behavior", async () => {
-    await getDocumentClient().send(new PutCommand({ TableName: process.env.POSTS_TABLE, Item: legacyPost }));
+    await getDocumentClient().send(new PutCommand({ TableName: process.env.POSTS_TABLE, Item: { ...legacyPost, status: "published" } }));
     const listed = body(await posts.list(event(undefined, {}, { status: "published", search: "A.B" })));
-    expect(listed.items).toEqual([{ ...legacyPost, isSeries: false }]);
+    expect(listed.items).toMatchObject([{ _id: legacyPost._id, isSeries: false }]);
+    expect(listed.items[0]).not.toHaveProperty("content");
     expect(listed).toMatchObject({ total: 1, page: 1, limit: 10, expanded: false });
     const visited = body(await posts.get(event(undefined, { postId: legacyPost._id })));
     expect(visited.visited).toBe(6); expect(visited.content[0]._id).toBe(legacyPost.content[0]!._id);
@@ -75,7 +80,7 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
     expect(status(await posts.create(event({ title: "New", postType: "books" })))).toBe(401);
     const result = await posts.create(event({ title: "New", postType: "books", searchBy: ["keep"], liked: 8, content: [{ content: "Synthetic Bengali বাংলা" }] }, {}, {}, true));
     expect(status(result)).toBe(201); const value = body(result);
-    expect(value).toMatchObject({ status: "draft", summaryJobId: expect.any(String), grammerJobId: expect.any(String) });
+    expect(value).toMatchObject({ status: "draft", summaryJobId: expect.any(String), grammerJobId: null });
     expect(value.content[0]._id).toMatch(/^[a-f\d]{24}$/);
     const changed = body(await posts.update(event({ gist: "Changed" }, { postId: value._id }, {}, true)));
     expect(changed.title).toBe("New"); expect(changed.gist).toBe("Changed"); expect(changed.summaryJobId).toBeUndefined();
@@ -126,6 +131,12 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
     const value = await createPost({ title: "Upload", postType: "travel", content: [{ header: "One" }] });
     const direct = body(await uploads.hero(event({ fileName: "hero.jpg", contentType: "image/jpeg", dataBase64: "eA==" }, { postId: value._id }, {}, true)));
     expect(direct.post.photoHero).toBe(`photo_${value._id}.jpg`);
+    const metadata = { fileName: "replacement.png", contentType: "image/png" };
+    const prepare = await uploads.hero(event({ ...metadata, phase: "prepare" }, { postId: value._id }, {}, true));
+    expect(body(prepare).uploadUrl).toBeTruthy();
+    expect(body(await posts.get(event(undefined, { postId: value._id }))).photoHero).toBe(direct.post.photoHero);
+    const complete = await uploads.hero(event({ ...metadata, phase: "complete" }, { postId: value._id }, {}, true));
+    expect(body(complete).post.photoHero).toBe(`photo_${value._id}.png`);
     const sectionId = value.content[0]!._id;
     const presigned = body(await uploads.section(event({ fileName: "image.png", contentType: "image/png" }, { postId: value._id, sectionId }, {}, true)));
     expect(presigned.uploadUrl).toBe("https://example.com/presigned"); expect(presigned.post.content[0].image).toBe(`photo_${value._id}-${sectionId}.png`);
@@ -190,10 +201,21 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
     await expect(grammar.processBackgroundJob({ jobId: failed._id })).rejects.toThrow("Synthetic upstream failure");
     expect((await findJob(failed._id))?.status).toBe("failed");
   });
+  it("paginates and searches authenticated drafts beyond the first 50 cards", async () => {
+    const query = { admin: "true", expanded: "true", search: "Card test", sortBy: "title", sortOrder: "asc", limit: "10", page: "6" };
+    expect(status(await posts.list(event(undefined, {}, query)))).toBe(401);
+    for (let i = 10; i <= 60; i++) {
+      const Item = { ...legacyPost, _id: newId(), title: "Card test " + i, status: "draft" };
+      await getDocumentClient().send(new PutCommand({ TableName: process.env.POSTS_TABLE, Item }));
+    }
+    const result = await posts.list(event(undefined, {}, query, true));
+    expect(body(result)).toMatchObject({ total: 51, items: [{ title: "Card test 60", status: "draft" }] });
+    expect(body(await posts.list(event(undefined, {}, { status: "published", search: "Card test" }))).total).toBe(0);
+  });
   it("traverses real 1 MB scan/query boundaries without leaking storage metadata", async () => {
     const payload = "x".repeat(60000), parent = newId();
     for (let index = 0; index < 20; index++) {
-      await getDocumentClient().send(new PutCommand({ TableName: process.env.POSTS_TABLE, Item: { ...legacyPost, _id: newId(), title: "Large", content: [{ ...legacyPost.content[0], content: payload }] } }));
+      await getDocumentClient().send(new PutCommand({ TableName: process.env.POSTS_TABLE, Item: { ...legacyPost, status: "published", _id: newId(), title: "Large", content: [{ ...legacyPost.content[0], content: payload }] } }));
       await getDocumentClient().send(new PutCommand({ TableName: process.env.COMMENTS_TABLE, Item: { post: parent, _id: newId(), description: payload } }));
     }
     const firstPage = await getDocumentClient().send(new ScanCommand({ TableName: process.env.POSTS_TABLE })); expect(firstPage.LastEvaluatedKey).toBeDefined();

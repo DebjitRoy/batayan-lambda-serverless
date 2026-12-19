@@ -6,7 +6,8 @@ let client: S3Client | null = null;
 
 function getS3Client(): S3Client {
   if (!client) {
-    client = new S3Client({ region: getEnv().awsRegion });
+    // Presigned PUTs have no body until the browser supplies the file.
+    client = new S3Client({ region: getEnv().awsRegion, requestChecksumCalculation: "WHEN_REQUIRED" });
   }
 
   return client;

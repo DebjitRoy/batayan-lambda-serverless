@@ -13,10 +13,11 @@ export class HttpError extends Error {
   }
 }
 
-export function json(statusCode: number, body: Json): APIGatewayProxyResultV2 {
+export function json(statusCode: number, body: Json, headers: Record<string, string> = {}): APIGatewayProxyResultV2 {
   return {
     statusCode,
     headers: {
+      ...headers,
       "Content-Type": "application/json"
     },
     body: JSON.stringify(body)

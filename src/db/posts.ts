@@ -1,11 +1,34 @@
 import { GetCommand, TransactWriteCommand, UpdateCommand, type TransactWriteCommandInput } from "@aws-sdk/lib-dynamodb";
-import { getDocumentClient, table, publicItem, scanItems, conditional, type Item } from "./dynamodb.js";
+import { getDocumentClient, table, publicItem, queryItems, conditional, type Item } from "./dynamodb.js";
 import type { Post, Series } from "./entities.js";
 import { newId, assertObjectId } from "../utils/ids.js";
 import { HttpError } from "../utils/http.js";
 import { createPostSchema } from "../validation/post.js";
 
-export const allPosts = () => scanItems<Post>("POSTS");
+export async function postCards(status?: string): Promise<Post[]> {
+  const statuses = status && ["published", "draft", "archived"].includes(status)
+    ? [status] : ["published", "draft", "archived"];
+  const pages = await Promise.all(statuses.map(value => queryItems<Post>({
+    TableName: table("POSTS"), IndexName: "ByStatusCreated",
+    KeyConditionExpression: "#status = :value",
+    ExpressionAttributeNames: { "#status": "status" },
+    ExpressionAttributeValues: { ":value": value },
+    ScanIndexForward: false
+  })));
+  return pages.flat();
+}
+
+export async function seriesGroup(id: string) {
+  const rows = await queryItems<Series & { postId?: string }>({
+    TableName: table("SERIES"), KeyConditionExpression: "seriesId = :id",
+    ExpressionAttributeValues: { ":id": id }
+  });
+  const members = await Promise.all(rows.flatMap(row => row.postId ? [findPost(row.postId)] : []));
+  const posts = members.flatMap(post => post?.series?.seriesId === id
+    ? [{ postId: post._id, title: post.title, part: post.series.part }] : [])
+    .sort((a, b) => a.part - b.part);
+  return { title: rows.find(row => row._id === id)?.title ?? "", totalParts: posts.length, posts };
+}
 async function storedPost(id: string): Promise<(Post & { _version?: number }) | undefined> {
   const result = await getDocumentClient().send(new GetCommand({ TableName: table("POSTS"), Key: { _id: id }, ConsistentRead: true }));
   return result.Item as (Post & { _version?: number }) | undefined;
@@ -87,10 +110,9 @@ export function sortRecords<T extends { _id: string }>(items: T[], field: keyof 
 }
 export async function hydrateSeries(posts: Post[]): Promise<Array<Post & { isSeries: boolean }>> {
   if (!posts.some(post => post.series)) return posts.map(post => ({ ...post, isSeries: false }));
-  const [series, related] = await Promise.all([scanItems<Series>("SERIES"), allPosts()]);
-  return posts.map(post => {
-    if (!post.series) return { ...post, isSeries: false };
-    const group = related.filter(p => p.series?.seriesId === post.series!.seriesId).sort((a, b) => a.series!.part - b.series!.part).map(p => ({ postId: p._id, title: p.title, part: p.series!.part }));
-    return { ...post, isSeries: true, series: { ...post.series, title: series.find(s => s._id === post.series!.seriesId)?.title ?? "", totalParts: group.length, posts: group } };
-  });
+  const ids = [...new Set(posts.flatMap(post => post.series ? [post.series.seriesId] : []))];
+  const groups = new Map(await Promise.all(ids.map(async id => [id, await seriesGroup(id)] as const)));
+  return posts.map(post => post.series
+    ? { ...post, isSeries: true, series: { ...post.series, ...groups.get(post.series.seriesId) } }
+    : { ...post, isSeries: false });
 }

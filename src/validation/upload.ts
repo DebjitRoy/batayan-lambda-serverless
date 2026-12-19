@@ -6,6 +6,7 @@ const MAX_IMAGE_BYTES = 500 * 1024; // 500 KB
 export const uploadImageSchema = z
   .object({
     fileName: z.string().trim().min(1).max(180),
+    phase: z.enum(["prepare", "complete"]).optional(),
     contentType: z.string().trim().regex(/^image\/[a-z0-9.+-]+$/i),
     dataBase64: z.string().optional()
   })

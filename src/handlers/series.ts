@@ -1,6 +1,6 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { allSeries, findSeries, createSeries, updateSeries, deleteSeries } from "../db/series.js";
-import { allPosts, sortRecords } from "../db/posts.js";
+import { seriesGroup, sortRecords } from "../db/posts.js";
 import type { Series } from "../db/entities.js";
 import { requireAuth } from "../utils/auth.js";
 import { assertObjectId } from "../utils/ids.js";
@@ -10,11 +10,7 @@ import { createSeriesSchema, updateSeriesSchema } from "../validation/series.js"
 
 async function withPostSummary(series: Series[]) {
   if (!series.length) return [];
-  const posts = await allPosts();
-  return series.map(value => {
-    const related = posts.filter(post => post.series?.seriesId === value._id).sort((a, b) => a.series!.part - b.series!.part).map(post => ({ postId: post._id, title: post.title, part: post.series!.part }));
-    return { ...value, totalParts: related.length, posts: related };
-  });
+  return Promise.all(series.map(async value => ({ ...value, ...await seriesGroup(value._id) })));
 }
 export async function list(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
   return handle(async () => {

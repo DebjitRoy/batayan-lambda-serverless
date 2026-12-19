@@ -1,14 +1,14 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import type { Post } from "../db/entities.js";
-import { allPosts, createPost, updatePost, deletePost, visitPost, hydrateSeries, sortRecords } from "../db/posts.js";
+import { postCards, createPost, updatePost, deletePost, visitPost, hydrateSeries, sortRecords } from "../db/posts.js";
 import { requireAuth } from "../utils/auth.js";
 import { assertObjectId } from "../utils/ids.js";
 import { handle, json, parseJsonBody, pathParam, queryNumber } from "../utils/http.js";
-import { createGrammerCheckJob as createGrammerCheckJobHandler } from "./grammerCheck.js";
+
 import { createSummaryJob as createSummaryJobHandler } from "./summary.js";
 import { createPostSchema, updatePostSchema, updatePostStatusSchema } from "../validation/post.js";
 
-const allowedSort = new Set(["createdAt", "title", "visited", "liked"]);
+const allowedSort = new Set(["createdAt", "title", "visited", "liked", "postType"]);
 type PostContentSection = { id?: string | null; _id?: unknown; header?: string | null; content?: string | null };
 
 function buildSummaryContent(content: PostContentSection[] | undefined): string {
@@ -22,59 +22,17 @@ function buildSummaryContent(content: PostContentSection[] | undefined): string 
     .join("\n\n");
 }
 
-function buildGrammarSections(content: PostContentSection[] | undefined): Array<{ id: string; text: string }> {
-  return (content ?? [])
-    .map((section, index) => {
-      const text = [section.header, section.content]
-        .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
-        .join("\n");
-
-      if (!text.trim()) {
-        return null;
-      }
-
-      const sectionId = typeof section.id === "string" && section.id.trim().length > 0
-        ? section.id
-        : typeof section._id !== "undefined" && section._id !== null
-          ? String(section._id)
-          : `section-${index + 1}`;
-
-      return {
-        id: sectionId,
-        text
-      };
-    })
-    .filter((section): section is { id: string; text: string } => Boolean(section));
-}
-
 export async function maybeCreatePostJobs({
-  content,
-  summary,
-  createSummaryJob = createSummaryJobHandler,
-  createGrammerCheckJob = createGrammerCheckJobHandler
+  content, summary, createSummaryJob = createSummaryJobHandler
 }: {
   content?: PostContentSection[];
   summary?: string;
   createSummaryJob?: typeof createSummaryJobHandler;
-  createGrammerCheckJob?: typeof createGrammerCheckJobHandler;
-}): Promise<{ summaryJobId: string | null; grammerJobId: string | null }> {
-  const hasSummary = typeof summary === "string" && summary.trim().length > 0;
-  const summaryContent = buildSummaryContent(content);
-  const grammarSections = buildGrammarSections(content);
-
-  const [summaryJobResult, grammarJobResult] = await Promise.allSettled([
-    hasSummary || !summaryContent.trim()
-      ? Promise.resolve(null)
-      : createSummaryJob(summaryContent),
-    grammarSections.length === 0
-      ? Promise.resolve(null)
-      : createGrammerCheckJob(grammarSections)
-  ]);
-
-  return {
-    summaryJobId: summaryJobResult.status === "fulfilled" ? summaryJobResult.value?.jobId ?? null : null,
-    grammerJobId: grammarJobResult.status === "fulfilled" ? grammarJobResult.value?.jobId ?? null : null
-  };
+}) {
+  const text = buildSummaryContent(content);
+  // A background job failure must not turn an already saved post into a failed save.
+  const job = summary?.trim() || !text.trim() ? null : await createSummaryJob(text).catch(() => null);
+  return { summaryJobId: job?.jobId ?? null, grammerJobId: null };
 }
 
 export async function list(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
@@ -85,7 +43,15 @@ export async function list(event: APIGatewayProxyEventV2): Promise<APIGatewayPro
     const expanded = event.queryStringParameters?.expanded === "true";
     const status = event.queryStringParameters?.status?.trim();
     const sortBy = event.queryStringParameters?.sortBy ?? "createdAt";
-    const items = (await allPosts()).filter(post => {
+    const admin = event.queryStringParameters?.admin === "true";
+    if (admin) requireAuth(event);
+    const category = event.queryStringParameters?.postType;
+    const items = (await postCards(status)).filter(post => {
+      if (category && post.postType !== category) return false;
+      if (admin && search) {
+        return [post.title, post.gist, post.postType, ...post.searchBy].some(value =>
+          value?.toLowerCase().includes(search.toLowerCase()));
+      }
       if (search && !post.searchBy.some(tag => tag.toLowerCase().includes(search.toLowerCase()))) return false;
       if (!expanded && post.series?.seriesId && post.series.part !== 1) return false;
       if (status === "published" && (post.status ?? "published") !== "published") return false;
@@ -94,14 +60,17 @@ export async function list(event: APIGatewayProxyEventV2): Promise<APIGatewayPro
     });
     sortRecords(items, (allowedSort.has(sortBy) ? sortBy : "createdAt") as keyof Post, event.queryStringParameters?.sortOrder === "asc");
     const total = items.length;
+    const result = items.slice((page - 1) * limit, page * limit);
+    // Only cache explicitly public lists. Admin requests always re-query the index.
+    const cache = !admin && status === "published" ? "public, max-age=15" : "no-store";
     return json(200, {
-      items: await hydrateSeries(items.slice((page - 1) * limit, page * limit)),
+      items: admin ? result : await hydrateSeries(result),
       page,
       limit,
       total,
       totalPages: Math.ceil(total / limit),
       expanded
-    });
+    }, { "Cache-Control": cache });
   });
 }
 
@@ -125,9 +94,7 @@ export async function create(event: APIGatewayProxyEventV2): Promise<APIGatewayP
     const [hydratedPost] = await hydrateSeries([post]);
     const jobResponse = await maybeCreatePostJobs({
       content: post.content,
-      summary,
-      createSummaryJob: createSummaryJobHandler,
-      createGrammerCheckJob: createGrammerCheckJobHandler
+      summary
     });
 
     return json(201, {
@@ -150,9 +117,7 @@ export async function update(event: APIGatewayProxyEventV2): Promise<APIGatewayP
     
     const jobResponse = aiRequired ? await maybeCreatePostJobs({
       content: post.content,
-      summary,
-      createSummaryJob: createSummaryJobHandler,
-      createGrammerCheckJob: createGrammerCheckJobHandler
+      summary
     }) : {};
 
     return json(200, {

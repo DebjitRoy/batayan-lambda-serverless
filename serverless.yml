@@ -51,6 +51,7 @@ provider:
             - dynamodb:ConditionCheckItem
           Resource:
             - !GetAtt PostsTable.Arn
+            - Fn::Join: ["", [!GetAtt PostsTable.Arn, "/index/ByStatusCreated"]]
             - !GetAtt CommentsTable.Arn
             - !GetAtt UsersTable.Arn
             - !GetAtt SeriesTable.Arn
@@ -305,11 +306,28 @@ resources:
         AttributeDefinitions:
           - AttributeName: _id
             AttributeType: S
+          - AttributeName: status
+            AttributeType: S
+          - AttributeName: createdAt
+            AttributeType: S
+        GlobalSecondaryIndexes:
+          - IndexName: ByStatusCreated
+            KeySchema:
+              - AttributeName: status
+                KeyType: HASH
+              - AttributeName: createdAt
+                KeyType: RANGE
+            Projection:
+              ProjectionType: INCLUDE
+              NonKeyAttributes: [title, gist, postType, photoHero, searchBy, series, visited, liked, additionalInfo]
+            ProvisionedThroughput:
+              ReadCapacityUnits: 13
+              WriteCapacityUnits: 3
         KeySchema:
           - AttributeName: _id
             KeyType: HASH
         ProvisionedThroughput:
-          ReadCapacityUnits: !If [IsProduction, 15, 1]
+          ReadCapacityUnits: !If [IsProduction, 5, 1]
           WriteCapacityUnits: !If [IsProduction, 15, 1]
     CommentsTable:
       Type: AWS::DynamoDB::Table

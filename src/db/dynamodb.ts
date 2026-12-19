@@ -42,7 +42,7 @@ export async function scanItems<T>(name: Table): Promise<T[]> {
 export async function queryItems<T>(input: QueryCommandInput): Promise<T[]> {
   const items: T[] = []; let key: Item | undefined;
   do {
-    const result = await getDocumentClient().send(new QueryCommand({ ...input, ConsistentRead: true, ExclusiveStartKey: key }));
+    const result = await getDocumentClient().send(new QueryCommand({ ...input, ConsistentRead: !input.IndexName, ExclusiveStartKey: key }));
     items.push(...(result.Items ?? []).map(item => publicItem<T>(item)));
     key = result.LastEvaluatedKey;
   } while (key);
