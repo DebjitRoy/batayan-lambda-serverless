@@ -1,6 +1,6 @@
 # MongoDB backup to DynamoDB migration plan
 
-Prepared: 27 October 2026. Updated after local phase 0/1 implementation. DynamoDB API code and infrastructure definitions are implemented; no AWS backup import or production deployment has been performed. Phase 3 used temporary synthetic AWS resources, now removed. See `recovery-record.md` for verification and pending operational inputs.
+Prepared: 27 October 2026. Phases 0–3 passed their automated gates. Phase 4 production recovery is recorded in the [production runbook](phase4-recovery-runbook.md) and [recovery record](recovery-record.md); use those records for current deployment status. Earlier phase descriptions retain their original planning context.
 
 ## 1. Recommended approach
 
@@ -212,7 +212,7 @@ Success: the same public API URLs serve validated DynamoDB data, new changes per
 
 ## 8. Runbook commands to add during implementation
 
-These proposed script commands do not exist yet. Implement and test them before using this runbook; use configured table names and an explicit target identity.
+These migration commands are now implemented and tested. Use configured table names and an explicit target identity. The recovery-stage commands below are examples for isolated targets; never replay the original backup import over live production writes.
 
 ```powershell
 # Existing checks
@@ -230,4 +230,4 @@ npm run dev
 npm run deploy -- --stage recovery
 ```
 
-Implementation is complete only when the phase gates pass. The outstanding operational inputs are backup freshness acceptance, the independent off-device copy, AWS allowance/budget confirmation, and the production origin mapping. None requires reconnecting to the lost MongoDB to begin the implementation.
+Implementation is complete only when the phase gates pass. Phase 4 has owner authorization, verified private off-device source backups, enabled ongoing PITR, and a snapshot of the production routing. The production runbook records cutover, restore testing and remaining billing observation without requiring access to the lost MongoDB.

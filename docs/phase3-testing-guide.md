@@ -1,6 +1,6 @@
 # Phase 3: acceptance testing
 
-All automated Phase 3 release gates now pass, including login with a real backed-up user's known password. Automated local tests, the real AWS synthetic smoke test, and the legacy image audit pass. No production cutover or AWS backup import has been performed.
+All automated Phase 3 release gates pass, including login with a real backed-up user's known password. Automated local tests, the real AWS synthetic smoke test, and the legacy image audit pass. This guide records Phase 3 acceptance; see the [Phase 4 runbook](phase4-recovery-runbook.md) for subsequent production recovery and live testing.
 
 ## Verified results
 

@@ -9,8 +9,10 @@ npm-debug.log*
 serverless-offline*.log
 dist/
 src/migration/*.json
+src/migration/additional_posts/
 .recovery/
 .local/
 migration-reports/
 *.pid
 dynamodb-local-metadata.json
+*.mjs

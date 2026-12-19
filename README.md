@@ -31,9 +31,13 @@ The existing OpenAI 5 SDK declares an optional Zod 3 peer dependency while this 
 
 MongoDB and `MONGODB_URI` are no longer required. See the [migration plan](docs/dynamodb-migration-plan.md) and [recovery record](docs/recovery-record.md). Data import is a separate phase; deploying this code creates empty tables.
 
+Production recovery and repeatable public API checks are documented in the [Phase 4 runbook](docs/phase4-recovery-runbook.md). Routine deployments must preserve the existing production tables and JWT configuration; do not replay the original backup import over live writes.
+
 ## Backup Migration
 
 The [Phase 2 runbook](docs/phase2-migration-runbook.md) describes the validated import mapping, local rehearsal, resumable import, private manifests, and AWS target checks.
+
+The [additional posts recovery record](docs/additional-posts-migration.md) documents the five newer posts and 39 comments appended on 28 October, with commands and safeguards for importing additional exports into live tables.
 
 ```bash
 npm run migration:validate -- --source src/migration --out migration-reports/validation.json
@@ -100,7 +104,7 @@ Unset `DYNAMODB_ENDPOINT` (including in `.env`) before packaging/deploying to AW
 npm run deploy -- --stage dev
 ```
 
-CloudFormation provisions five DynamoDB Standard tables and exports their names. Production stage `prod` uses 22 read/22 write capacity units in total; other stages use 5/5 in total. Include all active stages and other account usage when checking free-tier availability. Tables have retention policies, encryption, and production deletion protection. Runtime IAM permits data operations only on these five tables; deploy/import credentials are separate.
+CloudFormation provisions five DynamoDB Standard tables and exports their names. Production stage `prod` uses 22 read/22 write capacity units in total; other stages use 5/5 in total. Include all active stages and other account usage when checking free-tier availability. Tables have retention policies, encryption, production deletion protection and production-only 35-day PITR. Production also provisions a private, encrypted, versioned source-backup bucket with all public access blocked. PITR and backup storage have separate charges. Runtime IAM permits data operations only on these five tables and has no access to the recovery bucket; deploy/import credentials are separate.
 
 One dev stage plus prod allocates 27 read and 27 write units, exceeding the plan's 25-unit free allowance assumption. Prefer local development and remove unneeded AWS stages; verify the account's actual allowance before deploying.
 
@@ -113,6 +117,8 @@ npm run remove -- --stage dev
 ```
 
 Removal retains DynamoDB tables. Retained tables can continue to incur provisioned-capacity charges; inspect them explicitly before cleaning up temporary stages. Do not delete production data as part of routine stack cleanup.
+
+The legacy `batayan-serverless-dev` stack is paused following recovery and must remain while the live frontend's default CloudFront behavior references its SPA rewrite function. Follow the Phase 4 runbook before changing that routing or removing the old stack.
 
 ## CloudFront SPA Routes
 
