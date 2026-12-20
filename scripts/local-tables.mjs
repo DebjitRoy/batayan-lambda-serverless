@@ -3,7 +3,7 @@ export async function createLocalTables(prefix = "batayan-serverless-dev") {
   const endpoint = process.env.DYNAMODB_ENDPOINT ?? "http://localhost:8000";
   if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(endpoint).hostname)) throw new Error("Local table setup requires a loopback endpoint.");
   const client = new DynamoDBClient({ endpoint, region: "us-east-1", credentials: { accessKeyId: "local", secretAccessKey: "local" }, maxAttempts: 3 });
-  for (const [name, partition, sort] of [["posts", "_id"], ["comments", "post", "_id"], ["users", "email"], ["series", "seriesId", "recordKey"], ["jobs", "_id"]]) {
+  for (const [name, partition, sort] of [["contacts", "ownerId", "phone"], ["posts", "_id"], ["comments", "post", "_id"], ["users", "email"], ["series", "seriesId", "recordKey"], ["jobs", "_id"]]) {
     const TableName = `${prefix}-${name}`;
     try { await client.send(new DescribeTableCommand({ TableName })); }
     catch (error) {

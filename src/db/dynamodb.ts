@@ -15,7 +15,7 @@ export function getDocumentClient(): DynamoDBDocumentClient {
   }
   return client;
 }
-export type Table = "POSTS" | "COMMENTS" | "USERS" | "SERIES" | "JOBS";
+export type Table = "CONTACTS" | "POSTS" | "COMMENTS" | "USERS" | "SERIES" | "JOBS";
 export function table(name: Table): string {
   const value = process.env[`${name}_TABLE`];
   if (!value) throw new Error(`${name}_TABLE is not configured.`);

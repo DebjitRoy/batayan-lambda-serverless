@@ -710,3 +710,6 @@ functions:
   getGrammerCheck: batayan-serverless-dev-getGrammerCheck (10 MB)
   getWorkerByJobId: batayan-serverless-dev-getWorkerByJobId (10 MB)
   backgroundJobWorker: batayan-serverless-dev-backgroundJobWorker
+
+### Reader contacts
+Deploy the contacts function and ContactsTable before enabling sharing. For local development run npm run db:local:setup with DynamoDB Local running. Bearer-authenticated /api/contacts supports GET, POST (name and international phone with +), PUT (also previousPhone) and DELETE (phone in JSON body). Ownership comes from the signed token. No messages are sent by the API.

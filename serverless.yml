@@ -24,6 +24,7 @@ provider:
     cors: true
   environment:
     POSTS_TABLE: ${self:service}-${sls:stage}-posts
+    CONTACTS_TABLE: ${self:service}-${sls:stage}-contacts
     COMMENTS_TABLE: ${self:service}-${sls:stage}-comments
     USERS_TABLE: ${self:service}-${sls:stage}-users
     SERIES_TABLE: ${self:service}-${sls:stage}-series
@@ -52,6 +53,7 @@ provider:
           Resource:
             - !GetAtt PostsTable.Arn
             - Fn::Join: ["", [!GetAtt PostsTable.Arn, "/index/ByStatusCreated"]]
+            - !GetAtt ContactsTable.Arn
             - !GetAtt CommentsTable.Arn
             - !GetAtt UsersTable.Arn
             - !GetAtt SeriesTable.Arn
@@ -83,6 +85,13 @@ custom:
     lambdaPort: 4002
 
 functions:
+  contacts:
+    handler: src/handlers/contacts.contacts
+    events:
+      - httpApi: { method: GET, path: /api/contacts }
+      - httpApi: { method: POST, path: /api/contacts }
+      - httpApi: { method: PUT, path: /api/contacts }
+      - httpApi: { method: DELETE, path: /api/contacts }
   authRegister:
     handler: src/handlers/auth.register
     events:
@@ -329,6 +338,18 @@ resources:
         ProvisionedThroughput:
           ReadCapacityUnits: !If [IsProduction, 5, 1]
           WriteCapacityUnits: !If [IsProduction, 15, 1]
+    ContactsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:service}-${sls:stage}-contacts
+        BillingMode: PAY_PER_REQUEST
+        DeletionProtectionEnabled: !If [IsProduction, true, false]
+        AttributeDefinitions:
+          - { AttributeName: ownerId, AttributeType: S }
+          - { AttributeName: phone, AttributeType: S }
+        KeySchema:
+          - { AttributeName: ownerId, KeyType: HASH }
+          - { AttributeName: phone, KeyType: RANGE }
     CommentsTable:
       Type: AWS::DynamoDB::Table
       DeletionPolicy: Retain

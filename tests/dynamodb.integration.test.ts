@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn().mockResolvedValue(undefined), 
 vi.mock("../src/utils/worker.js", () => ({ invokeWorker: mocks.invoke }));
 vi.mock("../src/utils/s3.js", () => ({ uploadObject: vi.fn().mockResolvedValue("https://example.com/image.jpg"), publicObjectUrl: () => "https://example.com/image.jpg", createUploadUrl: vi.fn().mockResolvedValue("https://example.com/presigned") }));
 vi.mock("openai", () => ({ default: class { chat = { completions: { create: mocks.completion } }; } }));
+import { contacts } from "../src/handlers/contacts.js";
 import * as posts from "../src/handlers/posts.js";
 import * as comments from "../src/handlers/comments.js";
 import * as auth from "../src/handlers/auth.js";
@@ -37,7 +38,7 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
     delete process.env.MONGODB_URI;
     process.env.JWT_SECRET = "integration-test-secret"; process.env.S3_BUCKET = "synthetic-test"; process.env.OPENAI_API_KEY = "synthetic-key";
     client = new DynamoDBClient({ endpoint, region: "us-east-1", credentials: { accessKeyId: "local", secretAccessKey: "local" } });
-    for (const [name, pk, sk] of [["POSTS", "_id"], ["COMMENTS", "post", "_id"], ["USERS", "email"], ["SERIES", "seriesId", "recordKey"], ["JOBS", "_id"]]) {
+    for (const [name, pk, sk] of [["CONTACTS", "ownerId", "phone"], ["POSTS", "_id"], ["COMMENTS", "post", "_id"], ["USERS", "email"], ["SERIES", "seriesId", "recordKey"], ["JOBS", "_id"]]) {
       const TableName = `${prefix}-${name!.toLowerCase()}`;
       process.env[`${name}_TABLE`] = TableName;
       await client.send(new CreateTableCommand({ TableName, BillingMode: "PAY_PER_REQUEST", AttributeDefinitions: [...(name === "POSTS" ? ["createdAt", "status"] : []), pk, sk].filter((s): s is string => Boolean(s)).map(AttributeName => ({ AttributeName, AttributeType: "S" })), GlobalSecondaryIndexes: name === "POSTS" ? [{
@@ -49,7 +50,29 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
     token = signToken({ sub: legacyUser._id, email: legacyUser.email, role: "user" });
   }, 30000);
   afterAll(async () => {
-    if (client) { for (const name of ["posts", "comments", "users", "series", "jobs"]) await client.send(new DeleteTableCommand({ TableName: `${prefix}-${name}` })); client.destroy(); }
+    if (client) { for (const name of ["contacts", "posts", "comments", "users", "series", "jobs"]) await client.send(new DeleteTableCommand({ TableName: `${prefix}-${name}` })); client.destroy(); }
+  });
+  it("isolates contact lists and changes numbers atomically", async () => {
+    const other = signToken({ sub: newId(), email: "other@example.com", role: "user" });
+    function call(method: string, payload?: unknown, jwt = token) {
+      const request = event(payload);
+      request.requestContext = { http: { method } } as APIGatewayProxyEventV2["requestContext"];
+      if (jwt) request.headers.authorization = "Bearer " + jwt;
+      return contacts(request);
+    }
+    const reader = { name: "Reader", phone: "+12025550101" };
+    const next = { name: "Updated", phone: "+12025550102" };
+    expect(status(await call("GET", undefined, ""))).toBe(401);
+    expect(status(await call("POST", { ...reader, phone: "abc" }))).toBe(400);
+    expect(status(await call("POST", reader))).toBe(201);
+    expect(status(await call("POST", reader))).toBe(409);
+    expect(body(await call("GET", undefined, other)).items).toEqual([]);
+    expect(status(await call("DELETE", reader, other))).toBe(404);
+    expect(status(await call("POST", reader, other))).toBe(201);
+    expect(status(await call("PUT", { ...next, previousPhone: reader.phone }))).toBe(200);
+    expect(body(await call("GET")).items).toMatchObject([next]);
+    expect(status(await call("DELETE", next))).toBe(200);
+    expect(body(await call("GET", undefined, other)).items).toMatchObject([reader]);
   });
   it("logs in a legacy bcrypt user without changing role or leaking hashes; registration is unique", async () => {
     await getDocumentClient().send(new PutCommand({ TableName: process.env.USERS_TABLE, Item: { ...legacyUser, password: await hash("known-test-password", 4) } }));
