@@ -8,19 +8,21 @@ import { handle, HttpError, json, parseJsonBody, pathParam, queryNumber } from "
 import { matchesSeriesSearch } from "../utils/text-search.js";
 import { createSeriesSchema, updateSeriesSchema } from "../validation/series.js";
 
-async function withPostSummary(series: Series[]) {
+async function withPostSummary(series: Series[], admin = false) {
   if (!series.length) return [];
-  return Promise.all(series.map(async value => ({ ...value, ...await seriesGroup(value._id) })));
+  return Promise.all(series.map(async value => ({ ...value, ...await seriesGroup(value._id, admin) })));
 }
 export async function list(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
   return handle(async () => {
     const query = event.queryStringParameters;
+    const admin = query?.admin === "true";
+    if (admin) requireAuth(event);
     const page = queryNumber(query?.page, 1, 1, 100000);
     const limit = queryNumber(query?.limit, 10, 1, 50);
     const search = query?.search?.trim();
     const values = (await allSeries()).filter(value => !search || matchesSeriesSearch([value.title, value.description, ...value.searchBy], search));
     sortRecords(values, query?.sortBy === "title" ? "title" : "createdAt", query?.sortOrder === "asc");
-    return json(200, { items: await withPostSummary(values.slice((page - 1) * limit, page * limit)), page, limit, total: values.length, totalPages: Math.ceil(values.length / limit) });
+    return json(200, { items: await withPostSummary(values.slice((page - 1) * limit, page * limit), admin), page, limit, total: values.length, totalPages: Math.ceil(values.length / limit) }, { "Cache-Control": "no-store" });
   });
 }
 export async function get(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {

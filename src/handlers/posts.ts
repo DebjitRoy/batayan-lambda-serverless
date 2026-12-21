@@ -1,9 +1,9 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import type { Post } from "../db/entities.js";
-import { postCards, createPost, updatePost, deletePost, visitPost, hydrateSeries, sortRecords } from "../db/posts.js";
+import { postCards, createPost, updatePost, deletePost, findPost, visitPost, hydrateSeries, sortRecords } from "../db/posts.js";
 import { requireAuth } from "../utils/auth.js";
 import { assertObjectId } from "../utils/ids.js";
-import { handle, json, parseJsonBody, pathParam, queryNumber } from "../utils/http.js";
+import { handle, HttpError, json, parseJsonBody, pathParam, queryNumber } from "../utils/http.js";
 
 import { createSummaryJob as createSummaryJobHandler } from "./summary.js";
 import { createPostSchema, updatePostSchema, updatePostStatusSchema } from "../validation/post.js";
@@ -46,7 +46,7 @@ export async function list(event: APIGatewayProxyEventV2): Promise<APIGatewayPro
     const admin = event.queryStringParameters?.admin === "true";
     if (admin) requireAuth(event);
     const category = event.queryStringParameters?.postType;
-    const items = (await postCards(status)).filter(post => {
+    const items = (await postCards(admin ? status : "published")).filter(post => {
       if (category && post.postType !== category) return false;
       if (admin && search) {
         return [post.title, post.gist, post.postType, ...post.searchBy].some(value =>
@@ -77,11 +77,13 @@ export async function list(event: APIGatewayProxyEventV2): Promise<APIGatewayPro
 export async function get(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
   return handle(async () => {
     const postId = assertObjectId(pathParam(event, "postId"), "postId");
-    const post = await visitPost(postId);
-
+    const admin = event.queryStringParameters?.admin === "true";
+    if (admin) requireAuth(event);
+    const post = admin ? await findPost(postId) : await visitPost(postId);
+    if (!post) throw new HttpError(404, "Post not found.");
 
     const [hydratedPost] = await hydrateSeries([post]);
-    return json(200, hydratedPost ?? post);
+    return json(200, hydratedPost ?? post, { "Cache-Control": "private, no-store" });
   });
 }
 

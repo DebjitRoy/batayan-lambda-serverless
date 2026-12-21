@@ -18,13 +18,13 @@ export async function postCards(status?: string): Promise<Post[]> {
   return pages.flat();
 }
 
-export async function seriesGroup(id: string) {
+export async function seriesGroup(id: string, admin = false) {
   const rows = await queryItems<Series & { postId?: string }>({
     TableName: table("SERIES"), KeyConditionExpression: "seriesId = :id",
     ExpressionAttributeValues: { ":id": id }
   });
   const members = await Promise.all(rows.flatMap(row => row.postId ? [findPost(row.postId)] : []));
-  const posts = members.flatMap(post => post?.series?.seriesId === id
+  const posts = members.flatMap(post => post?.series?.seriesId === id && (admin || (post.status ?? "published") === "published")
     ? [{ postId: post._id, title: post.title, part: post.series.part }] : [])
     .sort((a, b) => a.part - b.part);
   return { title: rows.find(row => row._id === id)?.title ?? "", totalParts: posts.length, posts };
@@ -91,7 +91,9 @@ export async function deletePost(id: string): Promise<void> {
 }
 export async function visitPost(id: string): Promise<Post> {
   try {
-    const result = await getDocumentClient().send(new UpdateCommand({ TableName: table("POSTS"), Key: { _id: id }, UpdateExpression: "SET visited = if_not_exists(visited, :zero) + :one, #v = if_not_exists(#v, :zero) + :one", ConditionExpression: "attribute_exists(#id)", ExpressionAttributeNames: { "#id": "_id", "#v": "_version" }, ExpressionAttributeValues: { ":zero": 0, ":one": 1 }, ReturnValues: "ALL_NEW" }));
+    const result = await getDocumentClient().send(new UpdateCommand({ TableName: table("POSTS"), Key: { _id: id }, UpdateExpression: "SET visited = if_not_exists(visited, :zero) + :one, #v = if_not_exists(#v, :zero) + :one", ConditionExpression: "attribute_exists(#id) AND (attribute_not_exists(#status) OR #status = :published)",
+      ExpressionAttributeNames: { "#id": "_id", "#v": "_version", "#status": "status" },
+      ExpressionAttributeValues: { ":zero": 0, ":one": 1, ":published": "published" }, ReturnValues: "ALL_NEW" }));
     return publicItem<Post>(result.Attributes!);
   } catch (error) { if (conditional(error)) throw new HttpError(404, "Post not found."); throw error; }
 }

@@ -112,6 +112,25 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
     expect(body(await posts.remove(event(undefined, { postId: value._id }, {}, true)))).toEqual({ deleted: true, id: value._id });
     expect(status(await posts.update(event({ gist: "x" }, { postId: value._id }, {}, true)))).toBe(404);
   });
+  it("reads drafts privately without publishing or counting a visit", async () => {
+    const group = body(await series.create(event({ title: "Private group" }, {}, {}, true)));
+    const draft = await createPost({ title: "Private draft", postType: "travel", content: [{ content: "খসড়া" }],
+      series: { seriesId: group._id, part: 1 } });
+    const path = { postId: draft._id };
+    expect(status(await posts.get(event(undefined, path)))).toBe(404);
+    expect(status(await posts.get(event(undefined, path, { admin: "true" })))).toBe(401);
+    expect(body(await posts.list(event(undefined, {}, { status: "draft" }))).items).toEqual([]);
+    expect(body(await series.get(event(undefined, { seriesId: group._id }))).posts).toEqual([]);
+    for (let i = 0; i < 2; i++) {
+      const preview = await posts.get(event(undefined, path, { admin: "true" }, true));
+      expect(preview).toMatchObject({ statusCode: 200, headers: { "Cache-Control": "private, no-store" } });
+      expect(body(preview)).toMatchObject({ status: "draft", visited: 0, content: [{ content: "খসড়া" }] });
+    }
+    await updatePost(draft._id, { status: "published" });
+    expect(body(await posts.get(event(undefined, path))).visited).toBe(1);
+    await updatePost(draft._id, { status: "archived" });
+    expect(status(await posts.get(event(undefined, path)))).toBe(404);
+  });
   it("protects concurrent post edits with version conditions", async () => {
     const value = await createPost({ title: "Concurrent", postType: "travel" });
     const results = await Promise.allSettled([updatePost(value._id, { gist: "one" }), updatePost(value._id, { gist: "two" })]);
@@ -135,10 +154,10 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
   it("reserves series parts atomically, hydrates posts and releases memberships", async () => {
     const result = await series.create(event({ title: "Walking diaries" }, {}, {}, true)); const s = body(result);
     expect(s.memberCount).toBeUndefined(); expect(s.recordKey).toBeUndefined();
-    const results = await Promise.all([1, 2].map(() => posts.create(event({ title: "Part", postType: "travel", series: { seriesId: s._id, part: 1 } }, {}, {}, true))));
+    const results = await Promise.all([1, 2].map(() => posts.create(event({ title: "Part", status: "published", postType: "travel", series: { seriesId: s._id, part: 1 } }, {}, {}, true))));
     expect(results.map(status).sort()).toEqual([201, 409]);
     const first = body(results.find(r => status(r) === 201));
-    const second = body(await posts.create(event({ title: "Part two", postType: "travel", series: { seriesId: s._id, part: 2 } }, {}, {}, true)));
+    const second = body(await posts.create(event({ title: "Part two", status: "published", postType: "travel", series: { seriesId: s._id, part: 2 } }, {}, {}, true)));
     expect(status(await series.remove(event(undefined, { seriesId: s._id }, {}, true)))).toBe(409);
     expect(body(await series.get(event(undefined, { seriesId: s._id }))).totalParts).toBe(2);
     const list = body(await posts.list(event(undefined, {}, { search: "", expanded: "false" })));
@@ -157,7 +176,7 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
     const metadata = { fileName: "replacement.png", contentType: "image/png" };
     const prepare = await uploads.hero(event({ ...metadata, phase: "prepare" }, { postId: value._id }, {}, true));
     expect(body(prepare).uploadUrl).toBeTruthy();
-    expect(body(await posts.get(event(undefined, { postId: value._id }))).photoHero).toBe(direct.post.photoHero);
+    expect(body(await posts.get(event(undefined, { postId: value._id }, { admin: "true" }, true))).photoHero).toBe(direct.post.photoHero);
     const complete = await uploads.hero(event({ ...metadata, phase: "complete" }, { postId: value._id }, {}, true));
     expect(body(complete).post.photoHero).toBe(`photo_${value._id}.png`);
     const sectionId = value.content[0]!._id;
@@ -197,13 +216,13 @@ describe.skipIf(!process.env.DYNAMODB_ENDPOINT)("DynamoDB Local handler and tran
       expect([200, 409]).toContain(status(result));
       if (status(result) === 409) expect(status(await uploads.section(event({ fileName: "x.png", contentType: "image/png" }, paths[index], {}, true)))).toBe(200);
     }
-    const stored = body(await posts.get(event(undefined, { postId: value._id })));
+    const stored = body(await posts.get(event(undefined, { postId: value._id }, { admin: "true" }, true)));
     for (const section of stored.content) expect(section.image).toBe(`photo_${value._id}-${section._id}.png`);
   });
   it("serializes series reassignment/deletion and preserves member counts across groups", async () => {
     const first = body(await series.create(event({ title: "First race" }, {}, {}, true)));
     const second = body(await series.create(event({ title: "Second race" }, {}, {}, true)));
-    const post = await createPost({ title: "Moving", postType: "travel", series: { seriesId: first._id, part: 1 } });
+    const post = await createPost({ title: "Moving", status: "published", postType: "travel", series: { seriesId: first._id, part: 1 } });
     await updatePost(post._id, { series: { seriesId: second._id, part: 1 } });
     expect(status(await series.remove(event(undefined, { seriesId: first._id }, {}, true)))).toBe(200);
     expect(body(await series.get(event(undefined, { seriesId: second._id }))).totalParts).toBe(1);

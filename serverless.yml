@@ -94,10 +94,11 @@ functions:
       - httpApi: { method: DELETE, path: /api/contacts }
   authRegister:
     handler: src/handlers/auth.register
-    events:
-      - httpApi:
-          method: POST
-          path: /api/auth/register
+    # Public signup paused. Restore this event with the frontend registration route.
+    # events:
+    #   - httpApi:
+    #       method: POST
+    #       path: /api/auth/register
   authLogin:
     handler: src/handlers/auth.login
     events:
